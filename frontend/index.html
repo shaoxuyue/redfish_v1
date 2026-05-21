@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Redfish设备管理系统</title>
+    <link rel="stylesheet" href="element-plus.css">
+    <script src="vue.global.js"></script>
+    <script src="element-plus.js"></script>
+    <script src="axios.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background: #f0f2f5; }
+
+        .app-layout { display: flex; height: 100vh; }
+        .sidebar { width: 220px; min-width: 220px; background: #1e2a3a; color: #fff; display: flex; flex-direction: column; }
+        .sidebar-logo { padding: 20px 16px; font-size: 16px; font-weight: bold; color: #fff;
+            border-bottom: 1px solid rgba(255,255,255,0.1); white-space: nowrap; }
+        .sidebar .el-menu { border-right: none; background: transparent; }
+        .sidebar .el-menu-item { color: #c0c4cc; background: transparent !important; }
+        .sidebar .el-menu-item:hover, .sidebar .el-menu-item.is-active { color: #fff; background: #2d5a8e !important; }
+        .sidebar .el-sub-menu .el-sub-menu__title { color: #c0c4cc; background: transparent !important; }
+        .sidebar .el-sub-menu .el-sub-menu__title:hover { color: #fff; background: rgba(255,255,255,0.05) !important; }
+        .sidebar .el-sub-menu .el-menu { background: rgba(0,0,0,0.2); }
+
+        .main-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .top-bar { background: #fff; padding: 12px 24px; border-bottom: 1px solid #e4e7ed;
+            font-size: 14px; color: #606266; display: flex; align-items: center; gap: 8px; }
+        .content-area { flex: 1; padding: 20px 24px; overflow-y: auto; }
+
+        .card { background: #fff; border-radius: 4px; padding: 20px; margin-bottom: 20px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+        .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .card-title { font-size: 16px; font-weight: bold; color: #303133; }
+
+        .hardware-section { margin-bottom: 24px; }
+        .hardware-title { font-size: 15px; font-weight: bold; color: #409eff; margin-bottom: 10px;
+            padding-bottom: 6px; border-bottom: 2px solid #409eff; }
+
+        .health-banner { padding: 16px 20px; border-radius: 4px; display: flex; align-items: center;
+            justify-content: space-between; margin-bottom: 16px; }
+        .health-banner.ok { background: #f0f9eb; border: 1px solid #e1f3d8; color: #67c23a; }
+        .health-banner.warning { background: #fdf6ec; border: 1px solid #faecd8; color: #e6a23c; }
+        .health-banner.critical { background: #fef0f0; border: 1px solid #fde2e2; color: #f56c6c; }
+        .health-banner .health-label { font-size: 18px; font-weight: bold; }
+        .health-banner .health-value { font-size: 18px; }
+
+        .alert-row-critical { background: #fef0f0 !important; }
+        .alert-row-warning { background: #fdf6ec !important; }
+        .alarm-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+        .alarm-dot.critical { background: #f56c6c; }
+        .alarm-dot.warning { background: #e6a23c; }
+
+        .status-ok { color: #67c23a; font-weight: 500; }
+        .status-alarm { color: #f56c6c; font-weight: 500; }
+
+        .api-result-pre { background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 4px;
+            max-height: 500px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+
+        .summary-card { text-align: center; padding: 16px 8px; border-radius: 4px;
+            border: 1px solid #e4e7ed; background: #fafafa; }
+        .summary-card .count { font-size: 28px; font-weight: bold; color: #303133; }
+        .summary-card .label { font-size: 13px; color: #909399; margin-top: 4px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div id="app-loading" style="display:flex;align-items:center;justify-content:center;height:100vh;font-size:16px;color:#909399;font-family:sans-serif;">
+            设备管理系统加载中...
+        </div>
+        <div class="app-layout">
+            <div class="sidebar">
+                <div class="sidebar-logo">设备管理系统</div>
+                <el-menu :default-active="activeMenu" @select="handleMenuSelect"
+                         background-color="transparent" text-color="#c0c4cc" active-text-color="#fff">
+                    <el-sub-menu index="device-list">
+                        <template #title>设备列表</template>
+                        <el-menu-item index="host">主机设备</el-menu-item>
+                        <el-menu-item index="storage">存储设备</el-menu-item>
+                        <el-menu-item index="network">网络设备</el-menu-item>
+                        <el-menu-item index="security">安全设备</el-menu-item>
+                    </el-sub-menu>
+                    <el-menu-item index="alerts">告警信息</el-menu-item>
+                </el-menu>
+            </div>
+
+            <div class="main-content">
+                <div class="top-bar">
+                    <span v-if="activeMenu === 'alerts'">告警信息</span>
+                    <span v-else>{{ deviceTypeLabel }}列表</span>
+                </div>
+                <div class="content-area">
+                    <!-- ==================== 设备列表视图 ==================== -->
+                    <div v-if="activeMenu !== 'alerts' && currentView === 'list'">
+                        <div class="card">
+                            <div class="card-header">
+                                <div class="card-title">{{ deviceTypeLabel }}列表</div>
+                                <div>
+                                    <el-button @click="refreshAllHosts" :loading="refreshing">
+                                        刷新状态
+                                    </el-button>
+                                    <el-button type="primary" @click="showAddDialog">
+                                        + 添加设备
+                                    </el-button>
+                                </div>
+                            </div>
+
+                            <div style="display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap; align-items:center;">
+                                <el-input v-model="filterIp" placeholder="搜索IP地址" clearable
+                                    style="width:180px;" size="default" @clear="currentPage = 1" @input="currentPage = 1"/>
+                                <el-select v-model="filterStatus" placeholder="运行状态" clearable
+                                    style="width:130px;" size="default" @change="currentPage = 1">
+                                    <el-option label="在线" value="在线"></el-option>
+                                    <el-option label="离线" value="离线"></el-option>
+                                </el-select>
+                                <el-select v-model="filterAlarm" placeholder="告警状态" clearable
+                                    style="width:130px;" size="default" @change="currentPage = 1">
+                                    <el-option label="正常" value="正常"></el-option>
+                                    <el-option label="告警" value="告警"></el-option>
+                                </el-select>
+                                <span style="color:#909399;font-size:13px;margin-left:auto;">
+                                    共 {{ filteredHosts.length }} 台
+                                </span>
+                            </div>
+
+                            <el-table :data="pagedHosts" style="width: 100%" v-loading="loading"
+                                      :row-class-name="tableRowClassName"
+                                      :default-sort="{prop: 'ip', order: 'ascending'}"
+                                      @sort-change="handleSortChange">
+                                <el-table-column prop="ip" label="IP地址" width="160" sortable></el-table-column>
+                                <el-table-column prop="device_type" label="设备类型" width="110" sortable></el-table-column>
+                                <el-table-column prop="protocol" label="协议" width="90" sortable></el-table-column>
+                                <el-table-column prop="model" label="型号" min-width="180" sortable></el-table-column>
+                                <el-table-column prop="serial_number" label="序列号" width="160" sortable></el-table-column>
+                                <el-table-column prop="power_state" label="开机状态" width="80" sortable>
+                                    <template #default="scope">
+                                        <el-tag :type="scope.row.power_state === 'On' ? 'success' : scope.row.power_state === 'Off' ? 'info' : ''" size="small">
+                                            {{ scope.row.power_state === 'On' ? '已开机' : scope.row.power_state === 'Off' ? '已关机' : scope.row.power_state || '未知' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="status" label="运行状态" width="80" sortable>
+                                    <template #default="scope">
+                                        <span :class="scope.row.status === '在线' ? 'status-ok' : 'status-alarm'">
+                                            {{ scope.row.status }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="alarm_status" label="告警" width="80" sortable>
+                                    <template #default="scope">
+                                        <span :class="scope.row.alarm_status === '正常' ? 'status-ok' : 'status-alarm'">
+                                            {{ scope.row.alarm_status }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="操作" width="130" fixed="right">
+                                    <template #default="scope">
+                                        <el-dropdown trigger="click" @command="(cmd) => handleAction(cmd, scope.row)">
+                                            <el-button size="small">操作 &#9660;</el-button>
+                                            <template #dropdown>
+                                                <el-dropdown-menu>
+                                                    <el-dropdown-item command="detail">详细信息</el-dropdown-item>
+                                                    <el-dropdown-item command="delete" divided>
+                                                        <span style="color:#f56c6c;">删除</span>
+                                                    </el-dropdown-item>
+                                                </el-dropdown-menu>
+                                            </template>
+                                        </el-dropdown>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+
+                            <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+                                <el-pagination
+                                    v-model:current-page="currentPage"
+                                    v-model:page-size="pageSize"
+                                    :page-sizes="[10, 20, 50, 100]"
+                                    :total="filteredHosts.length"
+                                    layout="total, sizes, prev, pager, next, jumper"
+                                    background size="default">
+                                </el-pagination>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ==================== 设备详细信息视图 ==================== -->
+                    <div v-if="activeMenu !== 'alerts' && currentView === 'detail'">
+                        <div class="card">
+                            <el-button @click="currentView = 'list'" style="margin-bottom: 16px;">返回列表</el-button>
+                            <div class="card-title">设备详细信息</div>
+
+                            <el-descriptions :column="2" border>
+                                <el-descriptions-item label="IP地址">{{ currentHost.ip }}</el-descriptions-item>
+                                <el-descriptions-item label="型号">{{ currentHost.model }}</el-descriptions-item>
+                                <el-descriptions-item label="序列号">{{ currentHost.serial_number }}</el-descriptions-item>
+                                <el-descriptions-item label="设备类型">{{ currentHost.device_type }}</el-descriptions-item>
+                                <el-descriptions-item label="管理协议">{{ currentHost.protocol }}</el-descriptions-item>
+                                <el-descriptions-item label="状态">
+                                    <span :class="currentHost.status === '在线' ? 'status-ok' : 'status-alarm'">
+                                        {{ currentHost.status }}
+                                    </span>
+                                </el-descriptions-item>
+                                <el-descriptions-item label="告警状态">
+                                    <span :class="currentHost.alarm_status === '正常' ? 'status-ok' : 'status-alarm'">
+                                        {{ currentHost.alarm_status }}
+                                    </span>
+                                </el-descriptions-item>
+                                <el-descriptions-item label="创建时间">{{ currentHost.created_at }}</el-descriptions-item>
+                                <el-descriptions-item label="更新时间">{{ currentHost.updated_at }}</el-descriptions-item>
+                            </el-descriptions>
+                        </div>
+
+                        <!-- 硬件健康状态 -->
+                        <div v-if="detailHealth" v-loading="loadingDetailHealth">
+                            <!-- H3C HDM风格系统概览 -->
+                            <div class="card" v-if="detailHealth.system_summary">
+                                <div class="card-header">
+                                    <div class="card-title">系统概览</div>
+                                    <el-button size="small" @click="refreshHealth" :loading="loadingDetailHealth">刷新状态</el-button>
+                                </div>
+                                <el-descriptions :column="3" border size="small">
+                                    <el-descriptions-item label="型号">{{ detailHealth.system_summary.model }}</el-descriptions-item>
+                                    <el-descriptions-item label="制造商">{{ detailHealth.system_summary.manufacturer }}</el-descriptions-item>
+                                    <el-descriptions-item label="序列号">{{ detailHealth.system_summary.serial_number }}</el-descriptions-item>
+                                    <el-descriptions-item label="BIOS版本">{{ detailHealth.system_summary.bios_version }}</el-descriptions-item>
+                                    <el-descriptions-item label="电源状态">
+                                        <el-tag :type="detailHealth.system_summary.power_state === 'On' ? 'success' : 'info'" size="small">{{ detailHealth.system_summary.power_state }}</el-tag>
+                                    </el-descriptions-item>
+                                    <el-descriptions-item label="主机名">{{ detailHealth.system_summary.host_name }}</el-descriptions-item>
+                                    <el-descriptions-item label="处理器" v-if="detailHealth.system_summary.processor_summary">
+                                        {{ detailHealth.system_summary.processor_summary.count }}颗 &times;
+                                        {{ detailHealth.system_summary.processor_summary.total_cores }}核/{{ detailHealth.system_summary.processor_summary.total_threads }}线程
+                                    </el-descriptions-item>
+                                    <el-descriptions-item label="内存" v-if="detailHealth.system_summary.memory_summary">
+                                        {{ detailHealth.system_summary.memory_summary.count }}条 &times;
+                                        {{ detailHealth.system_summary.memory_summary.total_gib }}GiB 总容量
+                                    </el-descriptions-item>
+                                    <el-descriptions-item label="整体健康">
+                                        <el-tag :type="overallHealthClass === 'ok' ? 'success' : overallHealthClass === 'warning' ? 'warning' : 'danger'" size="small">
+                                            {{ overallHealthText }}
+                                        </el-tag>
+                                    </el-descriptions-item>
+                                </el-descriptions>
+                            </div>
+
+                            <!-- 组件健康仪表盘 -->
+                            <div class="card">
+                                <div class="card-title">组件健康仪表盘</div>
+                                <div :class="'health-banner ' + overallHealthClass">
+                                    <span class="health-label">整体健康状态</span>
+                                    <span class="health-value">{{ overallHealthText }}</span>
+                                </div>
+                                <el-row :gutter="12" style="margin-top:16px;" v-if="detailHealth.healthstate">
+                                    <el-col :span="4" v-for="item in healthDashboard" :key="item.key" style="margin-bottom:8px;">
+                                        <div class="summary-card">
+                                            <div :class="'alarm-dot ' + (item.status === 'OK' ? '' : item.status === 'Warning' ? 'warning' : 'critical')" style="margin:0 auto 4px;"></div>
+                                            <div style="font-size:13px;color:#606266;">{{ item.label }}</div>
+                                            <div style="font-size:12px;margin-top:2px;">
+                                                <el-tag :type="item.status === 'OK' ? 'success' : item.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                    {{ item.status === 'OK' ? '正常' : item.status === 'Warning' ? '警告' : item.status === 'Critical' ? '严重' : item.status }}
+                                                </el-tag>
+                                            </div>
+                                        </div>
+                                    </el-col>
+                                </el-row>
+                            </div>
+
+                            <!-- 机箱信息 -->
+                            <div class="card" v-if="detailHealth.chassis && detailHealth.chassis.name">
+                                <div class="card-title">机箱信息</div>
+                                <el-descriptions :column="3" border size="small">
+                                    <el-descriptions-item label="名称">{{ detailHealth.chassis.name }}</el-descriptions-item>
+                                    <el-descriptions-item label="型号">{{ detailHealth.chassis.model }}</el-descriptions-item>
+                                    <el-descriptions-item label="类型">{{ detailHealth.chassis.chassis_type }}</el-descriptions-item>
+                                    <el-descriptions-item label="序列号">{{ detailHealth.chassis.serial_number }}</el-descriptions-item>
+                                    <el-descriptions-item label="运行状态">{{ detailHealth.chassis.state }}</el-descriptions-item>
+                                    <el-descriptions-item label="健康">
+                                        <el-tag :type="detailHealth.chassis.status === 'OK' ? 'success' : 'warning'" size="small">{{ detailHealth.chassis.status }}</el-tag>
+                                    </el-descriptions-item>
+                                </el-descriptions>
+                            </div>
+
+                            <!-- HDM管理信息 -->
+                            <div class="card" v-if="detailHealth.manager && detailHealth.manager.firmware_version">
+                                <div class="card-title">HDM 管理</div>
+                                <el-descriptions :column="3" border size="small">
+                                    <el-descriptions-item label="固件版本">{{ detailHealth.manager.firmware_version }}</el-descriptions-item>
+                                    <el-descriptions-item label="BMC型号">{{ detailHealth.manager.model }}</el-descriptions-item>
+                                    <el-descriptions-item label="系统时间">{{ detailHealth.manager.date_time }}</el-descriptions-item>
+                                    <el-descriptions-item label="运行状态">{{ detailHealth.manager.state }}</el-descriptions-item>
+                                    <el-descriptions-item label="健康">
+                                        <el-tag :type="detailHealth.manager.status === 'OK' ? 'success' : 'warning'" size="small">{{ detailHealth.manager.status }}</el-tag>
+                                    </el-descriptions-item>
+                                </el-descriptions>
+                            </div>
+
+                            <!-- 处理器状态 -->
+                            <div class="card" v-if="detailHealth.cpu && detailHealth.cpu.length">
+                                <div class="hardware-title">处理器状态 ({{ detailHealth.cpu.length }}颗)</div>
+                                <el-table :data="detailHealth.cpu" style="width:100%;" size="small">
+                                    <el-table-column prop="name" label="名称" width="70"></el-table-column>
+                                    <el-table-column prop="manufacturer" label="制造商" width="100"></el-table-column>
+                                    <el-table-column prop="model" label="型号" min-width="200"></el-table-column>
+                                    <el-table-column prop="architecture" label="架构" width="60"></el-table-column>
+                                    <el-table-column prop="instruction_set" label="指令集" width="80"></el-table-column>
+                                    <el-table-column prop="processor_type" label="类型" width="60"></el-table-column>
+                                    <el-table-column prop="socket" label="插槽" width="70"></el-table-column>
+                                    <el-table-column prop="cores" label="核心" width="60"></el-table-column>
+                                    <el-table-column prop="threads" label="线程" width="60"></el-table-column>
+                                    <el-table-column label="最大频率" width="90">
+                                        <template #default="s">{{ s.row.max_speed }} MHz</template>
+                                    </el-table-column>
+                                    <el-table-column label="当前频率" width="90">
+                                        <template #default="s">
+                                            <span v-if="s.row.current_speed">{{ s.row.current_speed }} MHz</span>
+                                            <span v-else style="color:#909399;">-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="温度" width="75">
+                                        <template #default="s">
+                                            <span v-if="s.row.temperature != null" :style="{color: s.row.temperature > 80 ? '#f56c6c' : s.row.temperature > 60 ? '#e6a23c' : '#67c23a'}">{{ s.row.temperature }}°C</span>
+                                            <span v-else style="color:#909399;">-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="L1" width="70">
+                                        <template #default="s">{{ s.row.l1_cache_kib ? (s.row.l1_cache_kib/1024).toFixed(0) + 'MB' : '-' }}</template>
+                                    </el-table-column>
+                                    <el-table-column label="L2" width="70">
+                                        <template #default="s">{{ s.row.l2_cache_kib ? (s.row.l2_cache_kib/1024).toFixed(0) + 'MB' : '-' }}</template>
+                                    </el-table-column>
+                                    <el-table-column label="L3" width="70">
+                                        <template #default="s">{{ s.row.l3_cache_kib ? (s.row.l3_cache_kib/1024).toFixed(1) + 'MB' : '-' }}</template>
+                                    </el-table-column>
+                                    <el-table-column prop="serial_number" label="序列号" width="170"></el-table-column>
+                                    <el-table-column label="健康" width="80">
+                                        <template #default="s">
+                                            <el-tag :type="s.row.status === 'OK' ? 'success' : s.row.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                {{ s.row.status || 'Unknown' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                </el-table>
+                            </div>
+
+                            <!-- 内存状态 -->
+                            <div class="card" v-if="detailHealth.memory && detailHealth.memory.length">
+                                <div class="hardware-title">内存状态 ({{ detailHealth.memory.length }}条)</div>
+                                <el-table :data="detailHealth.memory" style="width:100%;" size="small">
+                                    <el-table-column prop="device_locator" label="位置" width="130"></el-table-column>
+                                    <el-table-column prop="manufacturer" label="制造商" width="90"></el-table-column>
+                                    <el-table-column prop="part_number" label="部件号" width="170"></el-table-column>
+                                    <el-table-column prop="serial_number" label="序列号" width="170"></el-table-column>
+                                    <el-table-column label="容量" width="90">
+                                        <template #default="s">{{ s.row.capacity_gib || (s.row.capacity_mb / 1024).toFixed(0) }} GiB</template>
+                                    </el-table-column>
+                                    <el-table-column prop="speed" label="频率(MHz)" width="90"></el-table-column>
+                                    <el-table-column prop="base_module_type" label="类型" width="80"></el-table-column>
+                                    <el-table-column prop="technology" label="技术" width="80"></el-table-column>
+                                    <el-table-column prop="voltage" label="电压" width="70"></el-table-column>
+                                    <el-table-column prop="authenticity" label="认证" width="80"></el-table-column>
+                                    <el-table-column label="运行状态" width="80">
+                                        <template #default="s">
+                                            <span :style="{color: s.row.state === 'Enabled' ? '#67c23a' : '#909399'}">{{ s.row.state || '-' }}</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="健康" width="70">
+                                        <template #default="s">
+                                            <el-tag :type="s.row.status === 'OK' ? 'success' : s.row.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                {{ s.row.status || '-' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                </el-table>
+                            </div>
+
+                            <!-- PCIe设备状态 -->
+                            <div class="card" v-if="detailHealth.pcie && detailHealth.pcie.length">
+                                <div class="hardware-title">PCIe设备状态 ({{ detailHealth.pcie.length }}个)</div>
+                                <el-table :data="detailHealth.pcie" style="width:100%;" size="small">
+                                    <el-table-column prop="id" label="ID" width="50"></el-table-column>
+                                    <el-table-column prop="name" label="名称" width="160"></el-table-column>
+                                    <el-table-column prop="manufacturer" label="制造商" width="100"></el-table-column>
+                                    <el-table-column prop="model" label="型号" min-width="160"></el-table-column>
+                                    <el-table-column prop="part_number" label="部件号" width="140"></el-table-column>
+                                    <el-table-column prop="serial_number" label="序列号" width="140"></el-table-column>
+                                    <el-table-column prop="firmware_version" label="固件版本" width="100"></el-table-column>
+                                    <el-table-column label="PCIe通道" width="80">
+                                        <template #default="s">
+                                            <span v-if="s.row.lanes_in_use">{{ s.row.lanes_in_use }}/{{ s.row.max_lanes }}</span>
+                                            <span v-else>-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column prop="chip_manufacturer" label="芯片制造商" width="110"></el-table-column>
+                                    <el-table-column prop="chip_model" label="芯片型号" width="110"></el-table-column>
+                                    <el-table-column prop="card_type" label="卡类型" width="90"></el-table-column>
+                                    <el-table-column prop="device_locator" label="槽位信息" width="120"></el-table-column>
+                                    <el-table-column label="功率(W)" width="70">
+                                        <template #default="s">
+                                            <span v-if="s.row.power_watts">{{ s.row.power_watts }}W</span>
+                                            <span v-else>-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="GPU内存" width="80">
+                                        <template #default="s">
+                                            <span v-if="s.row.memory_size_mib">{{ (s.row.memory_size_mib/1024).toFixed(0) }}GB</span>
+                                            <span v-else>-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="健康" width="70">
+                                        <template #default="s">
+                                            <el-tag :type="s.row.status === 'OK' ? 'success' : s.row.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                {{ s.row.status || '-' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column prop="fault_description" label="故障描述" width="140"></el-table-column>
+                                </el-table>
+                            </div>
+
+                            <!-- 硬盘状态 (物理磁盘集合) -->
+                            <div class="card" v-if="detailHealth.storage && detailHealth.storage.length">
+                                <div class="hardware-title">物理磁盘 ({{ detailHealth.storage.length }}块)</div>
+                                <el-table :data="detailHealth.storage" style="width:100%;" size="small">
+                                    <el-table-column prop="name" label="名称" width="110"></el-table-column>
+                                    <el-table-column prop="location" label="位置" width="120"></el-table-column>
+                                    <el-table-column prop="manufacturer" label="制造商" width="100"></el-table-column>
+                                    <el-table-column prop="model" label="型号" min-width="150"></el-table-column>
+                                    <el-table-column prop="serial_number" label="序列号" width="130"></el-table-column>
+                                    <el-table-column prop="part_number" label="部件号" width="140"></el-table-column>
+                                    <el-table-column prop="revision" label="固件" width="80"></el-table-column>
+                                    <el-table-column prop="type" label="介质" width="70"></el-table-column>
+                                    <el-table-column prop="protocol" label="协议" width="60"></el-table-column>
+                                    <el-table-column label="容量" width="80">
+                                        <template #default="s">{{ s.row.capacity_gb > 0 ? (s.row.capacity_gb > 1000 ? (s.row.capacity_gb/1024).toFixed(1) + 'TB' : s.row.capacity_gb + 'GB') : '-' }}</template>
+                                    </el-table-column>
+                                    <el-table-column prop="speed_gbs" label="协商速率(Gb/s)" width="110"></el-table-column>
+                                    <el-table-column prop="capable_speed_gbs" label="最大速率(Gb/s)" width="110"></el-table-column>
+                                    <el-table-column label="寿命" width="60">
+                                        <template #default="s">
+                                            <span v-if="s.row.predicted_life_left != null" :style="{color: s.row.predicted_life_left > 50 ? '#67c23a' : s.row.predicted_life_left > 20 ? '#e6a23c' : '#f56c6c'}">{{ s.row.predicted_life_left }}%</span>
+                                            <span v-else>-</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column prop="firmware_status" label="固件状态" width="90"></el-table-column>
+                                    <el-table-column prop="tri_mode" label="TriMode" width="80"></el-table-column>
+                                    <el-table-column label="健康" width="70">
+                                        <template #default="s">
+                                            <el-tag :type="s.row.status === 'OK' ? 'success' : s.row.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                {{ s.row.status || '-' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                </el-table>
+                            </div>
+
+                            <!-- 网卡状态 -->
+                            <div class="card" v-if="detailHealth.network && detailHealth.network.length">
+                                <div class="hardware-title">网卡状态 ({{ detailHealth.network.length }}个)</div>
+                                <el-table :data="detailHealth.network" style="width:100%;" size="small">
+                                    <el-table-column prop="name" label="名称" width="140"></el-table-column>
+                                    <el-table-column prop="manufacturer" label="制造商" width="120"></el-table-column>
+                                    <el-table-column prop="model" label="型号" min-width="200"></el-table-column>
+                                    <el-table-column prop="mac_address" label="MAC地址" width="180"></el-table-column>
+                                    <el-table-column prop="speed_mbps" label="速率(Mbps)" width="90"></el-table-column>
+                                    <el-table-column prop="ports" label="端口数" width="70"></el-table-column>
+                                    <el-table-column prop="state" label="运行状态" width="90">
+                                        <template #default="s">
+                                            <span :style="{color: s.row.state === 'Enabled' ? '#67c23a' : '#909399'}">{{ s.row.state || '-' }}</span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column label="健康" width="70">
+                                        <template #default="s">
+                                            <el-tag :type="s.row.status === 'OK' ? 'success' : s.row.status === 'Warning' ? 'warning' : 'danger'" size="small">
+                                                {{ s.row.status || '-' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                </el-table>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-title">Redfish API功能列表</div>
+                            <el-table :data="apiList" style="width: 100%" v-loading="loadingApis" max-height="500">
+                                <el-table-column prop="path" label="API路径" width="420"></el-table-column>
+                                <el-table-column prop="method" label="方法" width="80"></el-table-column>
+                                <el-table-column prop="description" label="描述"></el-table-column>
+                                <el-table-column label="操作" width="100">
+                                    <template #default="scope">
+                                        <el-button size="small" type="primary"
+                                                   @click="executeApi(scope.row)">执行</el-button>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                        </div>
+                    </div>
+
+                    <!-- ==================== 硬件信息视图 ==================== -->
+                    <div v-if="activeMenu !== 'alerts' && currentView === 'hardware'">
+                        <div class="card">
+                            <el-button @click="currentView = 'list'" style="margin-bottom: 16px;">返回列表</el-button>
+                            <div class="card-title">硬件信息 - {{ currentHost.ip }}</div>
+
+                            <div v-loading="loadingHardware">
+                                <div class="hardware-section" v-if="hardware.cpu && hardware.cpu.length">
+                                    <div class="hardware-title">CPU</div>
+                                    <el-table :data="hardware.cpu" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="200"></el-table-column>
+                                        <el-table-column prop="model" label="型号" min-width="250"></el-table-column>
+                                        <el-table-column prop="cores" label="核心数" width="80"></el-table-column>
+                                        <el-table-column prop="threads" label="线程数" width="80"></el-table-column>
+                                        <el-table-column prop="speed" label="频率(MHz)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.memory && hardware.memory.length">
+                                    <div class="hardware-title">内存</div>
+                                    <el-table :data="hardware.memory" style="width: 100%">
+                                        <el-table-column prop="device_locator" label="位置" width="180"></el-table-column>
+                                        <el-table-column prop="type" label="类型" width="120"></el-table-column>
+                                        <el-table-column prop="capacity_mb" label="容量(MB)" width="100"></el-table-column>
+                                        <el-table-column prop="speed" label="频率(MHz)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.storage && hardware.storage.length">
+                                    <div class="hardware-title">硬盘</div>
+                                    <el-table :data="hardware.storage" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="140"></el-table-column>
+                                        <el-table-column prop="model" label="型号" min-width="200"></el-table-column>
+                                        <el-table-column prop="serial_number" label="序列号" width="180"></el-table-column>
+                                        <el-table-column prop="revision" label="版本" width="100"></el-table-column>
+                                        <el-table-column prop="type" label="类型" width="90"></el-table-column>
+                                        <el-table-column prop="capacity_gb" label="容量(GB)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.pcie && hardware.pcie.length">
+                                    <div class="hardware-title">PCIe设备</div>
+                                    <el-table :data="hardware.pcie" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="200"></el-table-column>
+                                        <el-table-column prop="manufacturer" label="制造商" width="180"></el-table-column>
+                                        <el-table-column prop="model" label="型号" min-width="200"></el-table-column>
+                                        <el-table-column prop="serial_number" label="序列号" width="180"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.network && hardware.network.length">
+                                    <div class="hardware-title">网卡</div>
+                                    <el-table :data="hardware.network" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="140"></el-table-column>
+                                        <el-table-column prop="mac_address" label="MAC地址" width="180"></el-table-column>
+                                        <el-table-column prop="speed_mbps" label="速度(Mbps)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.fans && hardware.fans.length">
+                                    <div class="hardware-title">风扇</div>
+                                    <el-table :data="hardware.fans" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="200"></el-table-column>
+                                        <el-table-column prop="speed_rpm" label="转速(RPM)" width="120"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.power && hardware.power.length">
+                                    <div class="hardware-title">电源</div>
+                                    <el-table :data="hardware.power" style="width: 100%">
+                                        <el-table-column prop="name" label="名称" width="200"></el-table-column>
+                                        <el-table-column prop="type" label="类型" width="140"></el-table-column>
+                                        <el-table-column prop="capacity_watts" label="容量(W)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+
+                                <div class="hardware-section" v-if="hardware.temperature && hardware.temperature.length">
+                                    <div class="hardware-title">温度</div>
+                                    <el-table :data="hardware.temperature" style="width: 100%">
+                                        <el-table-column prop="name" label="传感器" width="200"></el-table-column>
+                                        <el-table-column prop="reading_celsius" label="当前温度(℃)" width="120"></el-table-column>
+                                        <el-table-column prop="upper_threshold" label="上限(℃)" width="100"></el-table-column>
+                                        <el-table-column prop="status" label="状态" width="80"></el-table-column>
+                                    </el-table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ==================== 告警信息视图 ==================== -->
+                    <div v-if="activeMenu === 'alerts'">
+                        <div class="card">
+                            <div class="card-title">告警信息</div>
+                            <el-table :data="alerts" style="width: 100%" v-loading="loadingAlerts"
+                                      :row-class-name="alertRowClassName">
+                                <el-table-column prop="host_ip" label="设备IP" width="160"></el-table-column>
+                                <el-table-column prop="device_type" label="设备类型" width="110"></el-table-column>
+                                <el-table-column prop="alarm_type" label="告警类型" width="120"></el-table-column>
+                                <el-table-column prop="alarm_content" label="告警内容" min-width="300"></el-table-column>
+                                <el-table-column prop="severity" label="严重程度" width="100">
+                                    <template #default="scope">
+                                        <span :class="scope.row.severity === 'critical' ? 'status-alarm' : 'status-ok'">
+                                            <span :class="'alarm-dot ' + scope.row.severity"></span>
+                                            {{ scope.row.severity === 'critical' ? '严重' : '警告' }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="created_at" label="时间" width="180"></el-table-column>
+                            </el-table>
+                            <div v-if="alerts.length === 0 && !loadingAlerts" style="text-align:center; padding:40px; color:#909399;">
+                                暂无告警信息
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== 添加设备对话框 ==================== -->
+        <el-dialog v-model="addDialogVisible" title="添加设备" width="600px">
+            <el-tabs v-model="addMode" type="border-card">
+                <el-tab-pane label="单个添加" name="single">
+                    <el-form :model="addForm" label-width="100px">
+                        <el-form-item label="设备类型">
+                            <el-select v-model="addForm.device_type" placeholder="请选择设备类型" style="width:100%">
+                                <el-option label="主机设备" value="主机设备"></el-option>
+                                <el-option label="存储设备" value="存储设备"></el-option>
+                                <el-option label="网络设备" value="网络设备"></el-option>
+                                <el-option label="安全设备" value="安全设备"></el-option>
+                                <el-option label="其他" value="其他"></el-option>
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="管理协议">
+                            <el-select v-model="addForm.protocol" placeholder="请选择管理协议" style="width:100%">
+                                <el-option label="Redfish" value="redfish"></el-option>
+                                <el-option label="SNMP" value="snmp"></el-option>
+                                <el-option label="IPMI" value="ipmi"></el-option>
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="IP地址">
+                            <el-input v-model="addForm.ip" placeholder="请输入设备IP地址"></el-input>
+                        </el-form-item>
+                        <el-form-item label="用户名">
+                            <el-input v-model="addForm.username" placeholder="请输入用户名"></el-input>
+                        </el-form-item>
+                        <el-form-item label="密码">
+                            <el-input v-model="addForm.password" type="password" placeholder="请输入密码"></el-input>
+                        </el-form-item>
+                        <el-form-item v-if="addForm.protocol === 'snmp'" label="SNMP团体名">
+                            <el-input v-model="addForm.snmp_community" placeholder="SNMP community字符串"></el-input>
+                        </el-form-item>
+                        <el-form-item v-if="addForm.protocol === 'ipmi'" label="IPMI端口">
+                            <el-input v-model="addForm.ipmi_port" placeholder="默认623"></el-input>
+                        </el-form-item>
+                        <el-form-item label="提示">
+                            <el-tag size="small" type="info">示例: 192.168.1.100: admin / password</el-tag>
+                        </el-form-item>
+                    </el-form>
+                </el-tab-pane>
+                <el-tab-pane label="批量添加" name="batch">
+                    <div style="margin-bottom:12px;">
+                        <span style="color:#909399;font-size:13px;">
+                            格式：每行一个设备，逗号分隔 &nbsp;
+                            <code>IP,用户名,密码,设备类型,协议</code>
+                        </span>
+                        <el-button size="small" text type="primary" @click="loadBatchTemplate" style="margin-left:8px;">
+                            加载示例
+                        </el-button>
+                    </div>
+                    <el-input v-model="batchText" type="textarea" :rows="8"
+                        placeholder="192.168.1.100,admin,password,主机设备,redfish&#10;192.168.1.200,admin,password,存储设备,snmp&#10;192.168.1.201,admin,password,网络设备,ipmi">
+                    </el-input>
+                    <div v-if="batchResults.length > 0" style="margin-top:12px; max-height:200px; overflow-y:auto;">
+                        <div v-for="(r, i) in batchResults" :key="i" style="font-size:13px; padding:4px 0; border-bottom:1px solid #f0f0f0;">
+                            <span :style="{color: r.success ? '#67c23a' : '#f56c6c'}">{{ r.success ? '✓' : '✗' }}</span>
+                            {{ r.ip }} — {{ r.message }}
+                        </div>
+                    </div>
+                </el-tab-pane>
+            </el-tabs>
+            <template #footer>
+                <el-button v-if="addMode === 'single'" @click="testConnectivity" :loading="testingConnectivity">测试连接</el-button>
+                <el-button @click="addDialogVisible = false">取消</el-button>
+                <el-button v-if="addMode === 'single'" type="primary" @click="handleAdd" :loading="adding">确定</el-button>
+                <el-button v-if="addMode === 'batch'" type="primary" @click="handleBatchAdd" :loading="batchAdding">批量添加</el-button>
+            </template>
+        </el-dialog>
+
+        <!-- ==================== API执行结果对话框 ==================== -->
+        <el-dialog v-model="apiResultVisible" title="API执行结果" width="700px">
+            <div v-if="apiResult">
+                <p style="margin-bottom:8px; color:#909399;">
+                    {{ apiResultPath }} <el-tag size="small">{{ apiResultMethod }}</el-tag>
+                </p>
+                <div class="api-result-pre">{{ JSON.stringify(apiResult, null, 2) }}</div>
+            </div>
+            <div v-else v-loading="executingApi" style="min-height:100px;"></div>
+            <template #footer>
+                <el-button @click="apiResultVisible = false">关闭</el-button>
+            </template>
+        </el-dialog>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, onMounted } = Vue;
+        const { ElMessage, ElMessageBox } = ElementPlus;
+
+        const app = createApp({
+            setup() {
+                const hosts = ref([]);
+                const loading = ref(false);
+                const activeMenu = ref('host');
+                const currentView = ref('list');
+                const currentHost = ref({});
+                const apiList = ref([]);
+                const loadingApis = ref(false);
+                const hardware = ref({});
+                const loadingHardware = ref(false);
+                const detailHealth = ref(null);
+                const loadingDetailHealth = ref(false);
+                const alerts = ref([]);
+                const loadingAlerts = ref(false);
+                const addDialogVisible = ref(false);
+                const addMode = ref('single');
+                const addForm = ref({
+                    ip: '', username: '', password: '',
+                    device_type: '主机设备', protocol: 'redfish',
+                    snmp_community: '', ipmi_port: ''
+                });
+                const adding = ref(false);
+                const testingConnectivity = ref(false);
+                const refreshing = ref(false);
+                const batchText = ref('');
+                const batchAdding = ref(false);
+                const batchResults = ref([]);
+                const filterIp = ref('');
+                const filterStatus = ref('');
+                const filterAlarm = ref('');
+                const currentPage = ref(1);
+                const pageSize = ref(10);
+                const sortProp = ref('');
+                const sortOrder = ref('');
+                const apiResultVisible = ref(false);
+                const apiResult = ref(null);
+                const apiResultPath = ref('');
+                const apiResultMethod = ref('');
+                const executingApi = ref(false);
+
+                const API_BASE = 'http://<服务器IP>:5001';  // 部署时修改为实际后端地址
+
+                const deviceTypeLabel = computed(() => {
+                    const map = {
+                        host: '主机设备', storage: '存储设备',
+                        network: '网络设备', security: '安全设备'
+                    };
+                    return map[activeMenu.value] || '设备';
+                });
+
+                // 汇总组件健康状态
+                const summarizeHealth = (list) => {
+                    if (!list || !list.length) return { count: 0, health: 'Unknown', warnCount: 0, critCount: 0 };
+                    let ok = 0, warn = 0, crit = 0;
+                    list.forEach(item => {
+                        const s = (item.status || '').toLowerCase();
+                        if (s === 'ok' || s === 'healthy') ok++;
+                        else if (s === 'warning' || s === 'degraded') warn++;
+                        else crit++;
+                    });
+                    let health = 'OK';
+                    if (crit > 0) health = 'Critical';
+                    else if (warn > 0) health = 'Warning';
+                    return { count: list.length, health, warnCount: warn, critCount: crit };
+                };
+
+                const healthSummary = computed(() => {
+                    if (!detailHealth.value) return [];
+                    const cpu = summarizeHealth(detailHealth.value.cpu);
+                    const mem = summarizeHealth(detailHealth.value.memory);
+                    const pcie = summarizeHealth(detailHealth.value.pcie);
+                    const disk = summarizeHealth(detailHealth.value.storage);
+                    const net = summarizeHealth(detailHealth.value.network);
+                    return [
+                        { component: '处理器', count: cpu.count, health: cpu.health, warnCount: cpu.warnCount, critCount: cpu.critCount },
+                        { component: '内存', count: mem.count, health: mem.health, warnCount: mem.warnCount, critCount: mem.critCount },
+                        { component: 'PCIe设备', count: pcie.count, health: pcie.health, warnCount: pcie.warnCount, critCount: pcie.critCount },
+                        { component: '硬盘', count: disk.count, health: disk.health, warnCount: disk.warnCount, critCount: disk.critCount },
+                        { component: '网卡', count: net.count, health: net.health, warnCount: net.warnCount, critCount: net.critCount },
+                    ].filter(s => s.count > 0);
+                });
+
+                const overallHealthClass = computed(() => {
+                    if (!healthSummary.value.length) return 'ok';
+                    const hasCrit = healthSummary.value.some(s => s.health === 'Critical');
+                    const hasWarn = healthSummary.value.some(s => s.health === 'Warning');
+                    if (hasCrit) return 'critical';
+                    if (hasWarn) return 'warning';
+                    return 'ok';
+                });
+
+                const overallHealthText = computed(() => {
+                    if (detailHealth.value && detailHealth.value.healthstate) {
+                        const hs = detailHealth.value.healthstate;
+                        if (hs.overall === 'Critical') return '告警 - 存在严重故障';
+                        if (hs.overall === 'Warning') return '警告 - 部分组件异常';
+                        return '正常 - 所有组件运行良好';
+                    }
+                    if (!healthSummary.value.length) return '未知';
+                    const hasCrit = healthSummary.value.some(s => s.health === 'Critical');
+                    const hasWarn = healthSummary.value.some(s => s.health === 'Warning');
+                    if (hasCrit) return '告警 - 存在严重故障';
+                    if (hasWarn) return '警告 - 部分组件异常';
+                    return '正常 - 所有组件运行良好';
+                });
+
+                const healthDashboard = computed(() => {
+                    if (!detailHealth.value || !detailHealth.value.healthstate) return [];
+                    const hs = detailHealth.value.healthstate;
+                    return [
+                        { key: 'processor', label: '处理器', status: hs.processor },
+                        { key: 'memory', label: '内存', status: hs.memory },
+                        { key: 'storage', label: '硬盘', status: hs.storage },
+                        { key: 'pcie', label: 'PCIe设备', status: hs.pcie },
+                        { key: 'power', label: '电源', status: hs.power },
+                        { key: 'fans', label: '风扇', status: hs.fans },
+                        { key: 'temperature', label: '温度', status: hs.temperature },
+                        { key: 'board', label: '主板', status: hs.board },
+                    ];
+                });
+
+                const filteredHosts = computed(() => {
+                    const typeMap = {
+                        host: '主机设备', storage: '存储设备',
+                        network: '网络设备', security: '安全设备'
+                    };
+                    const target = typeMap[activeMenu.value];
+                    let list = hosts.value;
+                    if (target) {
+                        list = list.filter(h => h.device_type === target);
+                    }
+                    if (filterIp.value) {
+                        const kw = filterIp.value.toLowerCase();
+                        list = list.filter(h => h.ip.toLowerCase().includes(kw));
+                    }
+                    if (filterStatus.value) {
+                        list = list.filter(h => h.status === filterStatus.value);
+                    }
+                    if (filterAlarm.value) {
+                        list = list.filter(h => h.alarm_status === filterAlarm.value);
+                    }
+                    if (sortProp.value) {
+                        const prop = sortProp.value;
+                        const dir = sortOrder.value === 'ascending' ? 1 : -1;
+                        list = [...list].sort((a, b) => {
+                            const va = (a[prop] || '').toString();
+                            const vb = (b[prop] || '').toString();
+                            return va.localeCompare(vb) * dir;
+                        });
+                    }
+                    return list;
+                });
+
+                const pagedHosts = computed(() => {
+                    const start = (currentPage.value - 1) * pageSize.value;
+                    return filteredHosts.value.slice(start, start + pageSize.value);
+                });
+
+                const loadHosts = async () => {
+                    loading.value = true;
+                    try {
+                        const response = await axios.get(`${API_BASE}/api/hosts`);
+                        if (response.data.code === 200) {
+                            hosts.value = response.data.data;
+                        }
+                    } catch (error) {
+                        ElMessage.error('加载设备列表失败');
+                    } finally {
+                        loading.value = false;
+                    }
+                };
+
+                const loadAlerts = async () => {
+                    loadingAlerts.value = true;
+                    try {
+                        const response = await axios.get(`${API_BASE}/api/alerts`);
+                        if (response.data.code === 200) {
+                            alerts.value = response.data.data;
+                        }
+                    } catch (error) {
+                        ElMessage.error('加载告警信息失败');
+                    } finally {
+                        loadingAlerts.value = false;
+                    }
+                };
+
+                const refreshAllHosts = async () => {
+                    refreshing.value = true;
+                    try {
+                        const response = await axios.post(`${API_BASE}/api/hosts/refresh`);
+                        if (response.data.code === 200) {
+                            ElMessage.success(response.data.message);
+                            loadHosts();
+                        } else {
+                            ElMessage.error(response.data.message);
+                        }
+                    } catch (error) {
+                        ElMessage.error('刷新失败');
+                    } finally {
+                        refreshing.value = false;
+                    }
+                };
+
+                const handleMenuSelect = (index) => {
+                    activeMenu.value = index;
+                    currentView.value = 'list';
+                    currentPage.value = 1;
+                    if (index === 'alerts') {
+                        loadAlerts();
+                    }
+                };
+
+                const handleSortChange = ({ prop, order }) => {
+                    sortProp.value = order ? prop : '';
+                    sortOrder.value = order || '';
+                };
+
+                const handleAction = (command, row) => {
+                    if (command === 'detail') showDetail(row);
+                    else if (command === 'delete') handleDelete(row);
+                };
+
+                const showAddDialog = () => {
+                    addMode.value = 'single';
+                    addForm.value = {
+                        ip: '', username: '', password: '',
+                        device_type: '主机设备', protocol: 'redfish',
+                        snmp_community: '', ipmi_port: ''
+                    };
+                    batchText.value = '';
+                    batchResults.value = [];
+                    addDialogVisible.value = true;
+                };
+
+                const testConnectivity = async () => {
+                    if (!addForm.value.ip || !addForm.value.username || !addForm.value.password) {
+                        ElMessage.warning('请填写完整信息');
+                        return;
+                    }
+                    testingConnectivity.value = true;
+                    try {
+                        const response = await axios.post(`${API_BASE}/api/check-connectivity`, {
+                            ip: addForm.value.ip,
+                            username: addForm.value.username,
+                            password: addForm.value.password
+                        });
+                        if (response.data.code === 200 && response.data.data.connectivity) {
+                            ElMessage.success('服务器可达');
+                        } else {
+                            ElMessage.error('服务器不可达');
+                        }
+                    } catch (error) {
+                        ElMessage.error('连接测试失败');
+                    } finally {
+                        testingConnectivity.value = false;
+                    }
+                };
+
+                const handleAdd = async () => {
+                    if (!addForm.value.ip || !addForm.value.username || !addForm.value.password) {
+                        ElMessage.warning('请填写完整信息');
+                        return;
+                    }
+                    adding.value = true;
+                    try {
+                        const payload = {
+                            ip: addForm.value.ip,
+                            username: addForm.value.username,
+                            password: addForm.value.password,
+                            device_type: addForm.value.device_type,
+                            protocol: addForm.value.protocol
+                        };
+                        const response = await axios.post(`${API_BASE}/api/hosts`, payload);
+                        if (response.data.code === 200) {
+                            ElMessage.success('设备添加成功');
+                            addDialogVisible.value = false;
+                            loadHosts();
+                        } else {
+                            ElMessage.error(response.data.message || '添加失败');
+                        }
+                    } catch (error) {
+                        ElMessage.error(error.response?.data?.message || '添加失败');
+                    } finally {
+                        adding.value = false;
+                    }
+                };
+
+                const loadBatchTemplate = () => {
+                    batchText.value = [
+                        '192.168.1.100,admin,password,主机设备,redfish',
+                        '192.168.1.200,admin,password,存储设备,snmp',
+                        '192.168.1.201,admin,password,网络设备,ipmi'
+                    ].join('\n');
+                };
+
+                const handleBatchAdd = async () => {
+                    if (!batchText.value.trim()) {
+                        ElMessage.warning('请输入设备信息');
+                        return;
+                    }
+                    const lines = batchText.value.split('\n').filter(l => l.trim());
+                    if (lines.length === 0) {
+                        ElMessage.warning('请输入有效的设备信息');
+                        return;
+                    }
+                    batchAdding.value = true;
+                    batchResults.value = [];
+                    let successCount = 0;
+                    let failCount = 0;
+
+                    for (const line of lines) {
+                        const parts = line.split(',').map(s => s.trim());
+                        if (parts.length < 3) {
+                            batchResults.value.push({
+                                ip: parts[0] || '未知', success: false,
+                                message: '格式错误：至少需要IP,用户名,密码'
+                            });
+                            failCount++;
+                            continue;
+                        }
+                        const [ip, username, password, deviceType, protocol] = parts;
+                        const payload = {
+                            ip: ip, username: username, password: password,
+                            device_type: deviceType || '主机设备',
+                            protocol: protocol || 'redfish'
+                        };
+                        try {
+                            const response = await axios.post(`${API_BASE}/api/hosts`, payload);
+                            if (response.data.code === 200) {
+                                batchResults.value.push({ ip, success: true, message: '添加成功' });
+                                successCount++;
+                            } else {
+                                batchResults.value.push({ ip, success: false, message: response.data.message || '添加失败' });
+                                failCount++;
+                            }
+                        } catch (error) {
+                            batchResults.value.push({
+                                ip, success: false,
+                                message: error.response?.data?.message || '添加失败'
+                            });
+                            failCount++;
+                        }
+                    }
+
+                    ElMessage.success(`批量添加完成：成功 ${successCount} 台，失败 ${failCount} 台`);
+                    batchAdding.value = false;
+                    loadHosts();
+                };
+
+                const handleDelete = (row) => {
+                    ElMessageBox.confirm(`确定要删除设备 ${row.ip} 吗？`, '提示', {
+                        confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning'
+                    }).then(async () => {
+                        try {
+                            const response = await axios.delete(`${API_BASE}/api/hosts/${row.id}`);
+                            if (response.data.code === 200) {
+                                ElMessage.success('删除成功');
+                                loadHosts();
+                            }
+                        } catch (error) {
+                            ElMessage.error('删除失败');
+                        }
+                    }).catch(() => {});
+                };
+
+                const showDetail = async (row) => {
+                    currentHost.value = row;
+                    currentView.value = 'detail';
+                    detailHealth.value = null;
+                    loadingApis.value = true;
+                    loadingDetailHealth.value = true;
+                    try {
+                        const [apisRes, hwRes] = await Promise.all([
+                            axios.get(`${API_BASE}/api/hosts/${row.id}/apis`),
+                            axios.get(`${API_BASE}/api/hosts/${row.id}/hardware`)
+                        ]);
+                        if (apisRes.data.code === 200) {
+                            apiList.value = apisRes.data.data;
+                        }
+                        if (hwRes.data.code === 200) {
+                            detailHealth.value = hwRes.data.data;
+                        }
+                    } catch (error) {
+                        ElMessage.error('加载设备详情失败');
+                    } finally {
+                        loadingApis.value = false;
+                        loadingDetailHealth.value = false;
+                    }
+                };
+
+                const refreshHealth = async () => {
+                    if (!currentHost.value.id) return;
+                    loadingDetailHealth.value = true;
+                    try {
+                        const hwRes = await axios.get(`${API_BASE}/api/hosts/${currentHost.value.id}/hardware`);
+                        if (hwRes.data.code === 200) {
+                            detailHealth.value = hwRes.data.data;
+                            ElMessage.success('状态已刷新');
+                        }
+                    } catch (error) {
+                        ElMessage.error('刷新失败');
+                    } finally {
+                        loadingDetailHealth.value = false;
+                    }
+                };
+
+                const showHardware = async (row) => {
+                    currentHost.value = row;
+                    currentView.value = 'hardware';
+                    loadingHardware.value = true;
+                    try {
+                        const response = await axios.get(`${API_BASE}/api/hosts/${row.id}/hardware`);
+                        if (response.data.code === 200) {
+                            hardware.value = response.data.data;
+                        }
+                    } catch (error) {
+                        ElMessage.error('加载硬件信息失败');
+                    } finally {
+                        loadingHardware.value = false;
+                    }
+                };
+
+                const executeApi = async (row) => {
+                    apiResultVisible.value = true;
+                    apiResult.value = null;
+                    apiResultPath.value = row.path;
+                    apiResultMethod.value = row.method;
+                    executingApi.value = true;
+                    try {
+                        const response = await axios.post(
+                            `${API_BASE}/api/hosts/${currentHost.value.id}/execute-api`,
+                            { path: row.path, method: row.method }
+                        );
+                        if (response.data.code === 200) {
+                            apiResult.value = response.data.data;
+                        } else {
+                            apiResult.value = { error: response.data.message };
+                        }
+                    } catch (error) {
+                        apiResult.value = { error: error.response?.data?.message || '执行失败' };
+                    } finally {
+                        executingApi.value = false;
+                    }
+                };
+
+                const tableRowClassName = ({ row }) => {
+                    if (row.alarm_status === '告警') return 'alert-row-warning';
+                    if (row.alarm_status === '严重告警') return 'alert-row-critical';
+                    return '';
+                };
+
+                const alertRowClassName = ({ row }) => {
+                    if (row.severity === 'critical') return 'alert-row-critical';
+                    if (row.severity === 'warning') return 'alert-row-warning';
+                    return '';
+                };
+
+                onMounted(() => {
+                    const loadingEl = document.getElementById('app-loading');
+                    if (loadingEl) loadingEl.style.display = 'none';
+                    loadHosts();
+                });
+
+                return {
+                    hosts, loading, activeMenu, currentView, currentHost,
+                    apiList, loadingApis, hardware, loadingHardware,
+                    detailHealth, loadingDetailHealth, healthSummary, healthDashboard,
+                    overallHealthClass, overallHealthText,
+                    alerts, loadingAlerts, addDialogVisible, addMode, addForm,
+                    adding, testingConnectivity, refreshing, batchText, batchAdding, batchResults,
+                    filterIp, filterStatus, filterAlarm, currentPage, pageSize,
+                    apiResultVisible, apiResult, apiResultPath, apiResultMethod, executingApi,
+                    deviceTypeLabel, filteredHosts, pagedHosts,
+                    showAddDialog, testConnectivity, handleAdd, loadBatchTemplate, handleBatchAdd, handleDelete,
+                    refreshAllHosts,
+                    showDetail, showHardware, executeApi, handleMenuSelect,
+                    handleSortChange, handleAction, refreshHealth,
+                    tableRowClassName, alertRowClassName
+                };
+            }
+        });
+
+        app.use(ElementPlus);
+        app.mount('#app');
+    </script>
+    <script>
+        // 全局错误捕获
+        window.onerror = function(msg, url, line, col, error) {
+            var loading = document.getElementById('app-loading');
+            if (loading) {
+                loading.innerHTML = '<div style=\"text-align:center;padding:40px;\"><p style=\"color:#f56c6c;font-size:18px;\">JavaScript 错误</p><p style=\"color:#909399;margin-top:8px;font-family:monospace;\">' + msg + '</p><p style=\"color:#909399;\">文件: ' + url + '</p><p style=\"color:#909399;\">行: ' + line + ', 列: ' + col + '</p></div>';
+            }
+            return false;
+        };
+        // 如果5秒后Vue仍未加载，显示错误信息
+        setTimeout(function() {
+            var loading = document.getElementById('app-loading');
+            if (loading && loading.style.display !== 'none') {
+                loading.innerHTML = '<div style=\"text-align:center;padding:40px;\"><p style=\"color:#f56c6c;font-size:18px;\">页面加载超时</p><p style=\"color:#909399;margin-top:8px;\">脚本可能加载失败，请刷新页面重试</p></div>';
+            }
+        }, 5000);
+    </script>
+</body>
+</html>
